@@ -1,0 +1,131 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ElGigi\FlysystemUsefulAdapters\Tests;
+
+use Berlioz\Http\Message\HttpFactory;
+use ElGigi\FlysystemUsefulAdapters\RemoteZipAdapter;
+use League\Flysystem\Filesystem;
+use League\Flysystem\UnableToReadFile;
+use League\Flysystem\UnableToWriteFile;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use ZipArchive;
+
+class RemoteZipAdapterTest extends TestCase
+{
+    private const URL = 'https://example.org/repository.zip';
+    private string $directory;
+    private HttpFactory $factory;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/remote-zip-test-' . bin2hex(random_bytes(8));
+        mkdir($this->directory);
+        $this->factory = new HttpFactory();
+    }
+
+    protected function tearDown(): void
+    {
+        rmdir($this->directory);
+    }
+
+    private function zip(array $files): string
+    {
+        $path = $this->directory . '/fixture.zip';
+        $zip = new ZipArchive();
+        $zip->open($path, ZipArchive::CREATE);
+        foreach ($files as $file) {
+            $zip->addFromString($file, 'contents');
+        }
+        $zip->close();
+        $bytes = file_get_contents($path);
+        unlink($path);
+
+        return $bytes;
+    }
+
+    private function filesystem(string $bytes, int $status = 200, ...$options): Filesystem
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects(self::once())->method('sendRequest')->willReturnCallback(
+            function (RequestInterface $request) use ($status, $bytes) {
+                self::assertSame(self::URL, (string)$request->getUri());
+                self::assertSame('GET', $request->getMethod());
+                self::assertSame('Bearer test', $request->getHeaderLine('Authorization'));
+
+                return $this->factory->createResponse($status)->withBody($this->factory->createStream($bytes));
+            }
+        );
+
+        return new Filesystem(new RemoteZipAdapter(
+            self::URL, $client, $this->factory, ...array_merge([
+                'temporaryDirectory' => $this->directory,
+                'headers' => ['Authorization' => 'Bearer test'],
+            ], $options)
+        ));
+    }
+
+    public static function roots(): array
+    {
+        return [
+            ['', false, 'snapshot/docs/page'],
+            ['snapshot/docs', false, 'page'],
+            ['', true, 'docs/page'],
+            ['docs', true, 'page'],
+        ];
+    }
+
+    /** @dataProvider roots */
+    public function testReadsReuseTheTemporaryArchive(string $root, bool $stripRoot, string $path): void
+    {
+        $bytes = $this->zip(['snapshot/docs/page']);
+        $fs = $this->filesystem($bytes, root: $root, stripRoot: $stripRoot, maxSize: strlen($bytes));
+        self::assertSame([], glob($this->directory . '/*'));
+        self::assertSame([$path], $fs->listContents('/', true)->map(fn ($entry) => $entry->path())->toArray());
+        self::assertSame('contents', $fs->read($path));
+        self::assertTrue($fs->fileExists($path));
+        self::assertCount(1, glob($this->directory . '/*'));
+        unset($fs);
+        self::assertSame([], glob($this->directory . '/*'));
+    }
+
+    public function testWriteIsRefusedWithoutDownload(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects(self::never())->method('sendRequest');
+        $fs = new Filesystem(new RemoteZipAdapter(self::URL, $client, $this->factory));
+        $this->expectException(UnableToWriteFile::class);
+        $fs->write('new', 'content');
+    }
+
+    public static function failures(): array
+    {
+        return [
+            'HTTP error' => ['', 404, [], 'HTTP status 404'],
+            'redirect returned by client' => ['', 302, [], 'HTTP status 302'],
+            'invalid archive' => ['not a ZIP', 200, [], 'Invalid ZIP'],
+            'stream exceeds limit' => [str_repeat('a', 8193), 200, ['maxSize' => 8192], 'exceeds maxSize'],
+            'empty ZIP' => ["PK\x05\x06" . str_repeat("\0", 18), 200, ['stripRoot' => true], 'no top-level'],
+            'top-level file' => [['file'], 200, ['stripRoot' => true], 'single top-level'],
+            'multiple directories' => [['a/file', 'b/file'], 200, ['stripRoot' => true], 'single top-level'],
+            'mixed root' => [['a/file', 'file'], 200, ['stripRoot' => true], 'single top-level'],
+        ];
+    }
+
+    /** @dataProvider failures */
+    public function testFailureCleansUpTemporaryFile(array|string $input, int $status, array $options, string $reason): void
+    {
+        $bytes = is_array($input) ? $this->zip($input) : $input;
+        $fs = $this->filesystem($bytes, $status, ...$options);
+        try {
+            $fs->fileExists('file');
+            self::fail('Expected the operation to fail.');
+        } catch (UnableToReadFile $exception) {
+            self::assertStringContainsString($reason, $exception->getMessage());
+        }
+        self::assertSame([], glob($this->directory . '/*'));
+    }
+}

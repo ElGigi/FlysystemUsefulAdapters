@@ -115,6 +115,45 @@ $adapter = new ReadWriteAdapter(
 $fs = new Filesystem($adapter);
 ```
 
+### RemoteZipAdapter
+
+`RemoteZipAdapter` reads a remote ZIP through Flysystem without extracting it. Install
+`league/flysystem-ziparchive` (requires `ext-zip`) and supply a PSR-18 client and PSR-17
+request factory. For example, with Berlioz:
+
+```bash
+composer require league/flysystem-ziparchive berlioz/http-client
+```
+
+```php
+use Berlioz\Http\Client\Client;
+use Berlioz\Http\Message\HttpFactory;
+use ElGigi\FlysystemUsefulAdapters\RemoteZipAdapter;
+use League\Flysystem\Filesystem;
+
+$fs = new Filesystem(new RemoteZipAdapter(
+    url: 'https://github.com/hectororm/hector-docs/archive/1.x.zip',
+    client: new Client(),
+    requestFactory: new HttpFactory(),
+    stripRoot: true,
+));
+
+foreach ($fs->listContents('/', deep: true) as $entry) {
+    echo $entry->path(), PHP_EOL;
+}
+```
+
+The first read or listing downloads the archive to `$temporaryDirectory` (defaults to
+`sys_get_temp_dir()`). Subsequent operations reuse that file until the adapter is destroyed.
+Write operations fail without downloading. Set `$maxSize` to limit the downloaded bytes
+(default: unlimited), and `$headers` to add request headers.
+
+Set `$root` to expose a subdirectory. With `$stripRoot: true`, `$root` is relative to the
+single enclosing directory; an empty archive, a top-level file, or multiple top-level
+directories will cause a `FilesystemException`. Redirects are handled by your HTTP client:
+for GitHub archive URLs, enable cross-host redirects or use the final download URL directly.
+Any non-2xx response returned to the adapter is an error.
+
 ### RetryAdapter
 
 The `RetryAdapter` allows you to retry an action on a filesystem in case of failure, after a delay and a given number

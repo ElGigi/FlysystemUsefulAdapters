@@ -24,9 +24,16 @@
     "psr/log": "^1.0 || ^2.0 || ^3.0",
     "league/flysystem-adapter-test-utilities": "^3.21",
     "league/flysystem-local": "^3.7",
-    "league/flysystem-memory": "^3.24"
+    "league/flysystem-memory": "^3.24",
+    "league/flysystem-ziparchive": "^3.0",
+    "psr/http-client": "^1.0",
+    "psr/http-factory": "^1.0",
+    "berlioz/http-message": "^2.5 || ^3.0"
   },
   "suggest": {
-    "psr/log": "Required to use the LogAdapter (^1.0 || ^2.0 || ^3.0)"
+    "psr/log": "Required to use the LogAdapter (^1.0 || ^2.0 || ^3.0)",
+    "league/flysystem-ziparchive": "Required to use the RemoteZipAdapter (^3.0)",
+    "psr/http-client": "Required to use the RemoteZipAdapter (^1.0)",
+    "psr/http-factory": "Required to use the RemoteZipAdapter (^1.0)"
   }
 }

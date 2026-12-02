@@ -6,6 +6,10 @@ use [Keep a Changelog] (http://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `RemoteZipAdapter` for read-only access to remote ZIP archives with optional root stripping (#4)
+
 ## [1.1.1] - 2026-11-17
 
 ### Fixed
