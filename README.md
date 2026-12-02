@@ -157,7 +157,8 @@ Use `$headers` to add request headers.
 Set `$root` to expose a subdirectory. With `$stripRoot: true`, `$root` is relative to the
 single enclosing directory; an empty archive, a top-level file, or multiple top-level
 directories will cause a `FilesystemException`. Directories without explicit ZIP entries are
-not reported by `directoryExists()` or shown as directories in shallow listings.
+not reported by `directoryExists()` and are missing from shallow listings, along with the files
+they contain: use a deep listing to see those files.
 For GitHub archive URLs, make sure your HTTP client follows redirects (Berlioz does by default),
 or use the final download URL directly.
 Any non-2xx response returned to the adapter is an error.

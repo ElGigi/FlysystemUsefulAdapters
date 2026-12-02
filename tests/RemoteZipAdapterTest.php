@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace ElGigi\FlysystemUsefulAdapters\Tests;
 
 use Berlioz\Http\Message\HttpFactory;
+use Closure;
 use ElGigi\FlysystemUsefulAdapters\RemoteZipAdapter;
 use ElGigi\FlysystemUsefulAdapters\RetryAdapter;
+use InvalidArgumentException;
 use League\Flysystem\Filesystem;
+use League\Flysystem\FilesystemException;
 use League\Flysystem\UnableToReadFile;
-use League\Flysystem\UnableToWriteFile;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
@@ -99,13 +101,50 @@ class RemoteZipAdapterTest extends TestCase
         self::assertSame([], glob($this->directory . '/*'));
     }
 
-    public function testWriteIsRefusedWithoutDownload(): void
+    public static function mutations(): array
+    {
+        return [
+            'write' => [static fn (Filesystem $fs) => $fs->write('new', 'content')],
+            'writeStream' => [static fn (Filesystem $fs) => $fs->writeStream('new', fopen('php://memory', 'rb'))],
+            'delete' => [static fn (Filesystem $fs) => $fs->delete('file')],
+            'deleteDirectory' => [static fn (Filesystem $fs) => $fs->deleteDirectory('directory')],
+            'createDirectory' => [static fn (Filesystem $fs) => $fs->createDirectory('directory')],
+            'setVisibility' => [static fn (Filesystem $fs) => $fs->setVisibility('file', 'public')],
+            'move' => [static fn (Filesystem $fs) => $fs->move('file', 'new')],
+            'copy' => [static fn (Filesystem $fs) => $fs->copy('file', 'new')],
+        ];
+    }
+
+    /** @dataProvider mutations */
+    public function testMutationIsRefusedWithoutDownload(Closure $mutation): void
     {
         $client = $this->createMock(ClientInterface::class);
         $client->expects(self::never())->method('sendRequest');
         $fs = new Filesystem(new RemoteZipAdapter(self::URL, $client, $this->factory));
-        $this->expectException(UnableToWriteFile::class);
-        $fs->write('new', 'content');
+        $this->expectException(FilesystemException::class);
+        $this->expectExceptionMessage('readonly adapter');
+        $mutation($fs);
+    }
+
+    public function testNegativeMaxSizeIsRejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new RemoteZipAdapter(self::URL, $this->createStub(ClientInterface::class), $this->factory, maxSize: -1);
+    }
+
+    public function testUnusableTemporaryDirectoryFailsWithoutDownload(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects(self::never())->method('sendRequest');
+        $fs = new Filesystem(new RemoteZipAdapter(
+            self::URL,
+            $client,
+            $this->factory,
+            temporaryDirectory: $this->directory . '/missing'
+        ));
+        $this->expectException(UnableToReadFile::class);
+        $this->expectExceptionMessage('Temporary directory is not writable');
+        $fs->read('file');
     }
 
     public function testShallowListingWithExplicitDirectoryEntries(): void
