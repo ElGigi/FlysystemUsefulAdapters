@@ -115,6 +115,53 @@ $adapter = new ReadWriteAdapter(
 $fs = new Filesystem($adapter);
 ```
 
+### RemoteZipAdapter
+
+`RemoteZipAdapter` reads a remote ZIP through Flysystem without extracting it. Install
+`league/flysystem-ziparchive` (requires `ext-zip`) and supply a PSR-18 client and PSR-17
+request factory. For example, with Berlioz:
+
+```bash
+composer require league/flysystem-ziparchive berlioz/http-client
+```
+
+```php
+use Berlioz\Http\Client\Client;
+use Berlioz\Http\Message\HttpFactory;
+use ElGigi\FlysystemUsefulAdapters\RemoteZipAdapter;
+use League\Flysystem\Filesystem;
+
+$fs = new Filesystem(new RemoteZipAdapter(
+    url: 'https://github.com/hectororm/hector-docs/archive/1.x.zip',
+    client: new Client(),
+    requestFactory: new HttpFactory(),
+    stripRoot: true,
+));
+
+foreach ($fs->listContents('/', deep: true) as $entry) {
+    echo $entry->path(), PHP_EOL;
+}
+```
+
+The first read or listing downloads the archive to `$temporaryDirectory` (defaults to
+`sys_get_temp_dir()`). Subsequent operations reuse that file until the adapter is destroyed.
+A failed transfer (transport error, non-2xx response, incomplete body) is attempted again by the
+next operation, so the adapter can be wrapped in a `RetryAdapter`. An archive that was received
+but cannot be used (invalid ZIP, `$maxSize` exceeded, unexpected layout with `$stripRoot`) is
+remembered; create a new adapter to try again. Keep the temporary file available while using
+the adapter: if it is removed externally, it is not downloaded again.
+Write operations fail without downloading. `$maxSize` limits the bytes written to the
+temporary file (default: unlimited); a client may already have buffered the full response.
+Use `$headers` to add request headers.
+
+Set `$root` to expose a subdirectory. With `$stripRoot: true`, `$root` is relative to the
+single enclosing directory; an empty archive, a top-level file, or multiple top-level
+directories will cause a `FilesystemException`. Directories without explicit ZIP entries are
+not reported by `directoryExists()` or shown as directories in shallow listings.
+For GitHub archive URLs, make sure your HTTP client follows redirects (Berlioz does by default),
+or use the final download URL directly.
+Any non-2xx response returned to the adapter is an error.
+
 ### RetryAdapter
 
 The `RetryAdapter` allows you to retry an action on a filesystem in case of failure, after a delay and a given number
