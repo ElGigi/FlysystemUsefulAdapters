@@ -6,20 +6,14 @@ on:
 
 jobs:
     phpunit:
-        name: PHPUnit on ${{ matrix.php-versions }} ${{ matrix.composer-flags }}
+        name: PHPUnit on ${{ matrix.php-versions }}
         runs-on: ubuntu-latest
-        continue-on-error: ${{ !matrix.stable }}
         strategy:
             matrix:
-                php-versions: ['8.0', '8.1', '8.2', '8.3', '8.4', '8.5']
-                stable: [true]
-                coverage: [true]
-                composer-flags: ['']
+                php-versions: ['8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
 
         steps:
-            - uses: actions/checkout@v4
-              with:
-                fetch-depth: 0
+            - uses: actions/checkout@v7
 
             - uses: shivammathur/setup-php@v2
               with:
@@ -28,10 +22,6 @@ jobs:
                   coverage: xdebug
                   tools: composer:v2
 
-            - run: composer update --no-progress ${{ matrix.composer-flags }}
-
-            - run: vendor/bin/phpunit --no-coverage
-              if: ${{ !matrix.coverage }}
+            - run: composer update --no-progress
 
             - run: vendor/bin/phpunit --coverage-text --coverage-clover=coverage.clover
-              if: ${{ matrix.coverage }}
