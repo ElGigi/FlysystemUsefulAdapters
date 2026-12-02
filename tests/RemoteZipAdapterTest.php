@@ -6,12 +6,15 @@ namespace ElGigi\FlysystemUsefulAdapters\Tests;
 
 use Berlioz\Http\Message\HttpFactory;
 use ElGigi\FlysystemUsefulAdapters\RemoteZipAdapter;
+use ElGigi\FlysystemUsefulAdapters\RetryAdapter;
 use League\Flysystem\Filesystem;
 use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToWriteFile;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
+use RuntimeException;
 use ZipArchive;
 
 class RemoteZipAdapterTest extends TestCase
@@ -51,10 +54,10 @@ class RemoteZipAdapterTest extends TestCase
         return $bytes;
     }
 
-    private function filesystem(string $bytes, int $status = 200, ...$options): Filesystem
+    private function filesystem(string $bytes, int $status = 200, int $requests = 1, ...$options): Filesystem
     {
         $client = $this->createMock(ClientInterface::class);
-        $client->expects(self::once())->method('sendRequest')->willReturnCallback(
+        $client->expects(self::exactly($requests))->method('sendRequest')->willReturnCallback(
             function (RequestInterface $request) use ($status, $bytes) {
                 self::assertSame(self::URL, (string)$request->getUri());
                 self::assertSame('GET', $request->getMethod());
@@ -120,22 +123,27 @@ class RemoteZipAdapterTest extends TestCase
     public static function failures(): array
     {
         return [
-            'HTTP error' => ['', 404, [], 'HTTP status 404'],
-            'redirect returned by client' => ['', 302, [], 'HTTP status 302'],
-            'invalid archive' => ['not a ZIP', 200, [], 'Invalid ZIP'],
-            'stream exceeds limit' => [str_repeat('a', 8193), 200, ['maxSize' => 8192], 'exceeds maxSize'],
-            'empty ZIP' => ["PK\x05\x06" . str_repeat("\0", 18), 200, ['stripRoot' => true], 'no top-level'],
-            'top-level file' => [['file'], 200, ['stripRoot' => true], 'single top-level'],
-            'multiple directories' => [['a/file', 'b/file'], 200, ['stripRoot' => true], 'single top-level'],
-            'mixed root' => [['a/file', 'file'], 200, ['stripRoot' => true], 'single top-level'],
+            'HTTP error' => ['', 404, [], 'HTTP status 404', false],
+            'redirect returned by client' => ['', 302, [], 'HTTP status 302', false],
+            'invalid archive' => ['not a ZIP', 200, [], 'Invalid ZIP', true],
+            'stream exceeds limit' => [str_repeat('a', 8193), 200, ['maxSize' => 8192], 'exceeds maxSize', true],
+            'empty ZIP' => ["PK\x05\x06" . str_repeat("\0", 18), 200, ['stripRoot' => true], 'no top-level', true],
+            'top-level file' => [['file'], 200, ['stripRoot' => true], 'single top-level', true],
+            'multiple directories' => [['a/file', 'b/file'], 200, ['stripRoot' => true], 'single top-level', true],
+            'mixed root' => [['a/file', 'file'], 200, ['stripRoot' => true], 'single top-level', true],
         ];
     }
 
     /** @dataProvider failures */
-    public function testFailureCleansUpTemporaryFile(array|string $input, int $status, array $options, string $reason): void
-    {
+    public function testFailureCleansUpTemporaryFile(
+        array|string $input,
+        int $status,
+        array $options,
+        string $reason,
+        bool $remembered
+    ): void {
         $bytes = is_array($input) ? $this->zip($input) : $input;
-        $fs = $this->filesystem($bytes, $status, ...$options);
+        $fs = $this->filesystem($bytes, $status, $remembered ? 1 : 2, ...$options);
         try {
             $fs->fileExists('file');
             self::fail('Expected the operation to fail.');
@@ -143,7 +151,35 @@ class RemoteZipAdapterTest extends TestCase
             self::assertStringContainsString($reason, $exception->getMessage());
         }
         self::assertSame([], glob($this->directory . '/*'));
-        $this->expectExceptionObject($exception);
-        $fs->read('file');
+        try {
+            $fs->read('file');
+            self::fail('Expected the operation to fail again.');
+        } catch (UnableToReadFile $second) {
+            self::assertSame($remembered, $second === $exception);
+        }
+        self::assertSame([], glob($this->directory . '/*'));
+    }
+
+    public function testRetryAdapterDownloadsAgainAfterTransportFailure(): void
+    {
+        $bytes = $this->zip(['file']);
+        $calls = 0;
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects(self::exactly(2))->method('sendRequest')->willReturnCallback(
+            function () use (&$calls, $bytes) {
+                if (++$calls === 1) {
+                    throw new class ('Connection reset.') extends RuntimeException implements ClientExceptionInterface {
+                    };
+                }
+
+                return $this->factory->createResponse()->withBody($this->factory->createStream($bytes));
+            }
+        );
+        $fs = new Filesystem(new RetryAdapter(
+            new RemoteZipAdapter(self::URL, $client, $this->factory, temporaryDirectory: $this->directory),
+            0
+        ));
+        self::assertSame('contents', $fs->read('file'));
+        self::assertCount(1, glob($this->directory . '/*'));
     }
 }

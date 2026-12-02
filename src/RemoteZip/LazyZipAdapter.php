@@ -42,12 +42,7 @@ final class LazyZipAdapter extends CallableAdapter
         if ($this->loadFailure !== null) {
             throw $this->loadFailure;
         }
-        try {
-            $this->archive ??= $this->loadArchive();
-        } catch (UnableToReadFile $exception) {
-            $this->loadFailure = $exception;
-            throw $exception;
-        }
+        $this->archive ??= $this->loadArchive();
 
         return $this->archive->{$method}(...array_values($args));
     }
@@ -66,11 +61,17 @@ final class LazyZipAdapter extends CallableAdapter
             fclose($file);
         }
 
-        $zip = $provider->createZipArchive();
+        // A failed transfer may succeed on a later attempt; a received archive that cannot be used will not.
         try {
-            $root = $this->stripRoot ? $this->singleDirectory($zip) . '/' . ltrim($this->root, '/') : $this->root;
-        } finally {
-            $zip->close();
+            $zip = $provider->createZipArchive();
+            try {
+                $root = $this->stripRoot ? $this->singleDirectory($zip) . '/' . ltrim($this->root, '/') : $this->root;
+            } finally {
+                $zip->close();
+            }
+        } catch (UnableToReadFile $exception) {
+            $this->loadFailure = $exception;
+            throw $exception;
         }
 
         return new ZipArchiveAdapter($provider, $root);
@@ -108,7 +109,8 @@ final class LazyZipAdapter extends CallableAdapter
             $length = strlen($chunk);
             $size += $length;
             if ($this->maxSize !== null && $size > $this->maxSize) {
-                throw UnableToReadFile::fromLocation('remote ZIP', 'Archive exceeds maxSize.');
+                $this->loadFailure = UnableToReadFile::fromLocation('remote ZIP', 'Archive exceeds maxSize.');
+                throw $this->loadFailure;
             }
             if (($length === 0 && !$body->eof()) || fwrite($file, $chunk) !== $length) {
                 throw UnableToReadFile::fromLocation('remote ZIP', 'Incomplete transfer to temporary file.');

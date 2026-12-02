@@ -145,8 +145,11 @@ foreach ($fs->listContents('/', deep: true) as $entry) {
 
 The first read or listing downloads the archive to `$temporaryDirectory` (defaults to
 `sys_get_temp_dir()`). Subsequent operations reuse that file until the adapter is destroyed.
-An initial load failure is remembered; create a new adapter to retry. Keep the temporary
-file available while using the adapter: if it is removed externally, it is not downloaded again.
+A failed transfer (transport error, non-2xx response, incomplete body) is attempted again by the
+next operation, so the adapter can be wrapped in a `RetryAdapter`. An archive that was received
+but cannot be used (invalid ZIP, `$maxSize` exceeded, unexpected layout with `$stripRoot`) is
+remembered; create a new adapter to try again. Keep the temporary file available while using
+the adapter: if it is removed externally, it is not downloaded again.
 Write operations fail without downloading. `$maxSize` limits the bytes written to the
 temporary file (default: unlimited); a client may already have buffered the full response.
 Use `$headers` to add request headers.
