@@ -1,4 +1,9 @@
 <?php
+/*
+ * @license   https://opensource.org/licenses/MIT MIT License
+ * @copyright 2026 Ronan GIRON
+ * @author    Ronan GIRON <https://github.com/ElGigi>
+ */
 
 declare(strict_types=1);
 
@@ -10,6 +15,7 @@ use League\Flysystem\UnableToReadFile;
 use League\Flysystem\ZipArchive\ZipArchiveAdapter;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\StreamInterface;
 use Throwable;
 use ZipArchive;
 
@@ -17,6 +23,7 @@ use ZipArchive;
 final class LazyZipAdapter extends CallableAdapter
 {
     private ?ZipArchiveAdapter $archive = null;
+    private ?UnableToReadFile $loadFailure = null;
 
     public function __construct(
         private string $url,
@@ -32,7 +39,15 @@ final class LazyZipAdapter extends CallableAdapter
 
     protected function callAdapter(string $method, array $args, ?Closure $callback = null): mixed
     {
-        $this->archive ??= $this->loadArchive();
+        if ($this->loadFailure !== null) {
+            throw $this->loadFailure;
+        }
+        try {
+            $this->archive ??= $this->loadArchive();
+        } catch (UnableToReadFile $exception) {
+            $this->loadFailure = $exception;
+            throw $exception;
+        }
 
         return $this->archive->{$method}(...array_values($args));
     }
@@ -75,23 +90,29 @@ final class LazyZipAdapter extends CallableAdapter
                 throw UnableToReadFile::fromLocation('remote ZIP', "HTTP status $status.");
             }
 
-            if ($body->isSeekable()) {
-                $body->rewind();
-            }
-            $size = 0;
-            while (!$body->eof()) {
-                $chunk = $body->read(8192);
-                $length = strlen($chunk);
-                $size += $length;
-                if ($this->maxSize !== null && $size > $this->maxSize) {
-                    throw UnableToReadFile::fromLocation('remote ZIP', 'Archive exceeds maxSize.');
-                }
-                if (($length === 0 && !$body->eof()) || fwrite($file, $chunk) !== $length) {
-                    throw UnableToReadFile::fromLocation('remote ZIP', 'Incomplete transfer to temporary file.');
-                }
-            }
+            $this->copyBody($body, $file);
         } finally {
             $body->close();
+        }
+    }
+
+    /** @param resource $file */
+    private function copyBody(StreamInterface $body, $file): void
+    {
+        if ($body->isSeekable()) {
+            $body->rewind();
+        }
+        $size = 0;
+        while (!$body->eof()) {
+            $chunk = $body->read(8192);
+            $length = strlen($chunk);
+            $size += $length;
+            if ($this->maxSize !== null && $size > $this->maxSize) {
+                throw UnableToReadFile::fromLocation('remote ZIP', 'Archive exceeds maxSize.');
+            }
+            if (($length === 0 && !$body->eof()) || fwrite($file, $chunk) !== $length) {
+                throw UnableToReadFile::fromLocation('remote ZIP', 'Incomplete transfer to temporary file.');
+            }
         }
     }
 

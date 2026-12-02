@@ -38,7 +38,11 @@ class RemoteZipAdapterTest extends TestCase
         $zip = new ZipArchive();
         $zip->open($path, ZipArchive::CREATE);
         foreach ($files as $file) {
-            $zip->addFromString($file, 'contents');
+            if (str_ends_with($file, '/')) {
+                $zip->addEmptyDir(rtrim($file, '/'));
+            } else {
+                $zip->addFromString($file, 'contents');
+            }
         }
         $zip->close();
         $bytes = file_get_contents($path);
@@ -101,6 +105,18 @@ class RemoteZipAdapterTest extends TestCase
         $fs->write('new', 'content');
     }
 
+    public function testShallowListingWithExplicitDirectoryEntries(): void
+    {
+        $bytes = $this->zip(['snapshot/', 'snapshot/docs/', 'snapshot/docs/page']);
+        $fs = $this->filesystem($bytes, stripRoot: true);
+        self::assertTrue($fs->directoryExists('docs'));
+        $entries = $fs->listContents('')->toArray();
+        self::assertCount(1, $entries);
+        self::assertTrue($entries[0]->isDir());
+        self::assertSame('docs', $entries[0]->path());
+        self::assertSame('contents', $fs->read('docs/page'));
+    }
+
     public static function failures(): array
     {
         return [
@@ -127,5 +143,7 @@ class RemoteZipAdapterTest extends TestCase
             self::assertStringContainsString($reason, $exception->getMessage());
         }
         self::assertSame([], glob($this->directory . '/*'));
+        $this->expectExceptionObject($exception);
+        $fs->read('file');
     }
 }

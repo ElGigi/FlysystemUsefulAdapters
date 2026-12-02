@@ -1,4 +1,9 @@
 <?php
+/*
+ * @license   https://opensource.org/licenses/MIT MIT License
+ * @copyright 2026 Ronan GIRON
+ * @author    Ronan GIRON <https://github.com/ElGigi>
+ */
 
 declare(strict_types=1);
 

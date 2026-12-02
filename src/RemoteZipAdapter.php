@@ -1,4 +1,9 @@
 <?php
+/*
+ * @license   https://opensource.org/licenses/MIT MIT License
+ * @copyright 2026 Ronan GIRON
+ * @author    Ronan GIRON <https://github.com/ElGigi>
+ */
 
 declare(strict_types=1);
 
@@ -10,7 +15,7 @@ use League\Flysystem\ReadOnly\ReadOnlyFilesystemAdapter;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 
-final class RemoteZipAdapter extends ReadOnlyFilesystemAdapter
+class RemoteZipAdapter extends ReadOnlyFilesystemAdapter
 {
     public function __construct(
         string $url,
@@ -27,7 +32,13 @@ final class RemoteZipAdapter extends ReadOnlyFilesystemAdapter
         }
 
         parent::__construct(new LazyZipAdapter(
-            $url, $client, $requestFactory, $root, $stripRoot, $headers, $maxSize,
+            $url,
+            $client,
+            $requestFactory,
+            $root,
+            $stripRoot,
+            $headers,
+            $maxSize,
             $temporaryDirectory ?? sys_get_temp_dir()
         ));
     }

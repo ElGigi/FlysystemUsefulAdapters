@@ -145,13 +145,18 @@ foreach ($fs->listContents('/', deep: true) as $entry) {
 
 The first read or listing downloads the archive to `$temporaryDirectory` (defaults to
 `sys_get_temp_dir()`). Subsequent operations reuse that file until the adapter is destroyed.
-Write operations fail without downloading. Set `$maxSize` to limit the downloaded bytes
-(default: unlimited), and `$headers` to add request headers.
+An initial load failure is remembered; create a new adapter to retry. Keep the temporary
+file available while using the adapter: if it is removed externally, it is not downloaded again.
+Write operations fail without downloading. `$maxSize` limits the bytes written to the
+temporary file (default: unlimited); a client may already have buffered the full response.
+Use `$headers` to add request headers.
 
 Set `$root` to expose a subdirectory. With `$stripRoot: true`, `$root` is relative to the
 single enclosing directory; an empty archive, a top-level file, or multiple top-level
-directories will cause a `FilesystemException`. Redirects are handled by your HTTP client:
-for GitHub archive URLs, enable cross-host redirects or use the final download URL directly.
+directories will cause a `FilesystemException`. Directories without explicit ZIP entries are
+not reported by `directoryExists()` or shown as directories in shallow listings.
+For GitHub archive URLs, make sure your HTTP client follows redirects (Berlioz does by default),
+or use the final download URL directly.
 Any non-2xx response returned to the adapter is an error.
 
 ### RetryAdapter
